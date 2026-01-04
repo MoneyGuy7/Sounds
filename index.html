@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Video → Soundboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<style>
+body {
+    background: #0f0f0f;
+    color: white;
+    font-family: Arial, sans-serif;
+    text-align: center;
+    padding: 20px;
+}
+
+h1 {
+    margin-bottom: 10px;
+}
+
+input[type="file"] {
+    margin: 20px 0;
+}
+
+.soundboard {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 15px;
+    margin-top: 30px;
+}
+
+.sound-btn {
+    background: #1db954;
+    border: none;
+    padding: 15px;
+    border-radius: 10px;
+    color: black;
+    font-weight: bold;
+    cursor: pointer;
+    transition: transform 0.15s, background 0.15s;
+}
+
+.sound-btn:hover {
+    transform: scale(1.05);
+    background: #1ed760;
+}
+
+.delete-btn {
+    background: red;
+    color: white;
+    border: none;
+    padding: 5px;
+    font-size: 12px;
+    margin-top: 5px;
+    border-radius: 6px;
+    cursor: pointer;
+}
+</style>
+</head>
+
+<body>
+
+<h1>🎧 Video to Soundboard</h1>
+<p>Upload a video → turn its audio into a sound button</p>
+
+<input type="file" id="videoInput" accept="video/*">
+
+<div class="soundboard" id="soundboard"></div>
+
+<script>
+const videoInput = document.getElementById("videoInput");
+const soundboard = document.getElementById("soundboard");
+
+let sounds = JSON.parse(localStorage.getItem("soundboardSounds")) || [];
+
+/* Load saved sounds on startup */
+window.onload = () => {
+    sounds.forEach(addSoundButton);
+};
+
+videoInput.addEventListener("change", async () => {
+    const file = videoInput.files[0];
+    if (!file) return;
+
+    const name = file.name.replace(/\.[^/.]+$/, "");
+
+    const audioBuffer = await extractAudio(file);
+    const audioBlob = bufferToWav(audioBuffer);
+    const reader = new FileReader();
+
+    reader.onload = () => {
+        const soundData = {
+            name,
+            audio: reader.result
+        };
+
+        sounds.push(soundData);
+        localStorage.setItem("soundboardSounds", JSON.stringify(sounds));
+        addSoundButton(soundData);
+    };
+
+    reader.readAsDataURL(audioBlob);
+});
+
+/* Create Sound Button */
+function addSoundButton(sound) {
+    const wrapper = document.createElement("div");
+
+    const btn = document.createElement("button");
+    btn.className = "sound-btn";
+    btn.textContent = sound.name;
+    btn.onclick = () => {
+        const audio = new Audio(sound.audio);
+        audio.play();
+    };
+
+    const del = document.createElement("button");
+    del.className = "delete-btn";
+    del.textContent = "Delete";
+    del.onclick = () => {
+        sounds = sounds.filter(s => s !== sound);
+        localStorage.setItem("soundboardSounds", JSON.stringify(sounds));
+        wrapper.remove();
+    };
+
+    wrapper.appendChild(btn);
+    wrapper.appendChild(del);
+    soundboard.appendChild(wrapper);
+}
+
+/* Extract audio from video */
+async function extractAudio(file) {
+    const arrayBuffer = await file.arrayBuffer();
+    const audioCtx = new AudioContext();
+    return await audioCtx.decodeAudioData(arrayBuffer);
+}
+
+/* Convert AudioBuffer to WAV */
+function bufferToWav(buffer) {
+    const length = buffer.length * buffer.numberOfChannels * 2 + 44;
+    const arrayBuffer = new ArrayBuffer(length);
+    const view = new DataView(arrayBuffer);
+    const channels = [];
+    let offset = 0;
+
+    writeString(view, 0, 'RIFF');
+    view.setUint32(4, length - 8, true);
+    writeString(view, 8, 'WAVE');
+    writeString(view, 12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, buffer.numberOfChannels, true);
+    view.setUint32(24, buffer.sampleRate, true);
+    view.setUint32(28, buffer.sampleRate * buffer.numberOfChannels * 2, true);
+    view.setUint16(32, buffer.numberOfChannels * 2, true);
+    view.setUint16(34, 16, true);
+    writeString(view, 36, 'data');
+    view.setUint32(40, length - 44, true);
+
+    offset = 44;
+    for (let i = 0; i < buffer.numberOfChannels; i++) {
+        channels.push(buffer.getChannelData(i));
+    }
+
+    for (let i = 0; i < buffer.length; i++) {
+        for (let c = 0; c < channels.length; c++) {
+            const sample = Math.max(-1, Math.min(1, channels[c][i]));
+            view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7FFF, true);
+            offset += 2;
+        }
+    }
+
+    return new Blob([arrayBuffer], { type: "audio/wav" });
+}
+
+function writeString(view, offset, string) {
+    for (let i = 0; i < string.length; i++) {
+        view.setUint8(offset + i, string.charCodeAt(i));
+    }
+}
+</script>
+
+</body>
+</html>
